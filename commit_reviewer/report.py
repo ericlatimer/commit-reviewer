@@ -73,13 +73,22 @@ def comment_md(r: CommitReport, repo_url: str) -> str:
     return "\n\n".join(lines)
 
 
+def blocks_deploy(f: Finding) -> bool:
+    """Deterministic high findings block deploys; the model's are advisory."""
+    return f.severity == "high" and f.source in ("check", "gitleaks")
+
+
 def high_issue(f: Finding, r: CommitReport, repo_url: str, mention: str) -> tuple[str, str]:
     title = f"[reviewer] {f.area}: {f.claim[:80]}"
     body = "\n\n".join([
         f"Found in {f'[`{r.sha[:8]}`]({repo_url}/commit/{r.sha})' if repo_url else r.sha[:8]} {r.subject}",
         finding_md(f, repo_url, r.sha),
-        "While this issue is open, `deploy.sh` refuses to deploy (override: `REVIEWER_OVERRIDE=\"reason\" ./deploy.sh`). "
-        "Close it when fixed, or as not planned if it's a false alarm.",
+        ("While this issue is open, `deploy.sh` refuses to deploy (override: `REVIEWER_OVERRIDE=\"reason\" ./deploy.sh`). "
+         "Close it when fixed, or as not planned if it's a false alarm. If the code is intended, add "
+         f"`# reviewer-ok: {f.rule} (reason)` on that line so the check skips it next time.")
+        if blocks_deploy(f) else
+        ("Model finding: advisory, doesn't block deploys. Close it when fixed, or as not planned if it's a false "
+         "alarm (and 👎 it, so the tally stays honest)."),
         f"cc @{mention}" if mention else "",
     ]).strip()
     return title, body

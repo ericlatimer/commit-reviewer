@@ -6,7 +6,10 @@ import urllib.request
 
 ROLLING_TITLE = "Reviewer findings"
 BASE_LABEL = "reviewer"
-LABEL_COLORS = {BASE_LABEL: "5319e7", "severity:high": "b60205"}
+# Only deterministic high findings (checks, gitleaks) carry this; the deploy gate looks for it alone.
+# Model highs stay advisory until their precision earns a say (0 of 18 held up, 2026-12-08).
+BLOCKS_LABEL = "blocks-deploy"
+LABEL_COLORS = {BASE_LABEL: "5319e7", "severity:high": "b60205", BLOCKS_LABEL: "000000"}
 
 
 class GitHub:
@@ -59,5 +62,5 @@ class GitHub:
             self.ensure_label(label)
         return self._call("POST", "/issues", {"title": title, "body": body, "labels": labels})["html_url"]
 
-    def open_high_issues(self) -> list[dict]:
-        return self._call("GET", "/issues?state=open&labels=severity:high&per_page=100")
+    def open_blocking_issues(self) -> list[dict]:
+        return self._call("GET", f"/issues?state=open&labels={BLOCKS_LABEL}&per_page=100")

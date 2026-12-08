@@ -26,7 +26,7 @@ on the deployment and **GitHub OIDC → Entra ID** sign-in (no stored keys anywh
 |---|---|---|
 | `pre-push` hook | the push, if gitleaks finds a secret | `hooks/pre-push-gitleaks.sh` |
 | GitHub Action after push | nothing; it reports | `templates/commit-review.yml` |
-| `deploy.sh` | the deploy, while a `severity:high` issue is open (`REVIEWER_OVERRIDE="reason"` to override, logged) | `hooks/deploy-gate.sh` |
+| `deploy.sh` | the deploy, while a `blocks-deploy` issue is open: deterministic high findings only, model highs are advisory (`REVIEWER_OVERRIDE="reason"` to override, logged; `# reviewer-ok: <check-id> (reason)` on a line acks an intended check hit) | `hooks/deploy-gate.sh` |
 
 ## Azure (`deploy/provision.sh`, re-runnable)
 

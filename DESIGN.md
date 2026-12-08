@@ -22,7 +22,7 @@ findings can hold a **deploy**, and only until they're dealt with.
 |---|---|---|---|
 | **pre-push hook** (local, already exists in WhatsNext) | before the push leaves the Mac | gitleaks on the commits being pushed | **Yes, the push.** A secret has to be stopped here: once pushed, it's in history and has to be rotated anyway. |
 | **Commit reviewer** (GitHub Action) | after the push, 1–3 minutes | triage rules + the review agent | No. It reports. |
-| **Deploy gate** (`deploy.sh`) | when I deploy | any **open** issue labeled `severity:high` | **Yes, the deploy,** with an override (`REVIEWER_OVERRIDE="reason" ./deploy.sh`, logged). It doesn't wait for a review still running. |
+| **Deploy gate** (`deploy.sh`) | when I deploy | any **open** issue labeled `blocks-deploy`: high findings from checks or gitleaks. Model highs are advisory (2026-12-08: 0 of 18 held up) | **Yes, the deploy,** with an override (`REVIEWER_OVERRIDE="reason" ./deploy.sh`, logged). It doesn't wait for a review still running. |
 
 This follows a simple rule: only block on findings that are both high-severity and high-confidence, and block
 as early as the check is cheap. Everything else is advice.
@@ -77,8 +77,10 @@ flowchart TD
      Each finding starts with its severity and area, e.g. `🟡 medium · data-access`, so the comment reads
      like a short list. GitHub labels only work on whole issues, so per-finding areas go in the text.
    - **High:** its own issue, labeled `severity:high` plus an `area:*` label, and a mention of my GitHub
-     account so GitHub emails me. Open high issues show up first in the repo's issue list, and the deploy
-     gate checks them. Closing the issue (fixed or false alarm) releases the gate.
+     account so GitHub emails me. Highs from checks or gitleaks also get `blocks-deploy`, the only label the
+     deploy gate checks; the model's highs are advisory (the first 18 were all false alarms, 2026-12-08).
+     Closing the issue (fixed or false alarm) releases the gate. An intended check hit is acked in the code
+     with `# reviewer-ok: <check-id> (reason)` on the line or the line above.
    - A JSON evidence record attached to every Action run.
 
 ## Severity and areas

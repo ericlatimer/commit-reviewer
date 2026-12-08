@@ -1,5 +1,7 @@
 """Decide, without a model, what a commit needs: nothing, deterministic findings, and/or a review."""
+import ast
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -9,6 +11,9 @@ from .models import Finding
 from .rules import Rules
 
 SYNC_STAMP = "# Last sync:"
+# `# reviewer-ok: <check-id> (reason)` on the matched line, or on the added line just above it, tells a check the
+# hit is intended (e.g. dropping a retired table). The reason stays in the code for the next reader.
+_ACK = re.compile(r"reviewer-ok:\s*([\w-]+(?:\s*,\s*[\w-]+)*)")
 
 
 @dataclass
@@ -42,6 +47,8 @@ def triage(repo: str, commit: Commit, rules: Rules) -> Triage:
                 ))
             continue
         t.findings.extend(_run_checks(f, rules))
+        if syntax := _python_syntax_finding(repo, commit.sha, f):
+            t.findings.append(syntax)
         t.review_files.append(f)
         area = rules.area_for(f.path)
         if area and area.always_review:
@@ -74,19 +81,47 @@ def _hand_edited_sync_copy(f: FileChange) -> bool:
     return body_changed and not stamp_changed
 
 
+def _acked(check_id: str, *texts: str) -> bool:
+    for text in texts:
+        for m in _ACK.finditer(text):
+            if check_id in (x.strip() for x in m.group(1).split(",")):
+                return True
+    return False
+
+
 def _run_checks(f: FileChange, rules: Rules) -> list[Finding]:
     out = []
+    added = dict(f.added)
     for check in rules.checks:
         if not check.applies_to(f.path):
             continue
         for line_no, text in f.added:
-            if check.pattern.search(text):
+            if check.pattern.search(text) and not _acked(check.id, text, added.get(line_no - 1, "")):
                 out.append(Finding(
                     severity=check.severity, area=check.area, file=f.path, line=line_no, rule=check.id,
                     claim=check.message, evidence=text.strip()[:200], source="check",
                 ))
                 break  # one finding per check per file is enough to look
     return out
+
+
+def _python_syntax_finding(repo: str, sha: str, f: FileChange) -> Finding | None:
+    """Parse a changed .py file as of this commit. Settles syntax questions for certain, so the model is told
+    never to guess at them. Medium, not high: CI's Python can be older than the author's, and newer syntax
+    would fail here without being a bug."""
+    if f.deleted or not f.path.endswith(".py"):
+        return None
+    content = file_at(repo, sha, f.path)
+    if content is None:
+        return None
+    try:
+        ast.parse(content, filename=f.path)
+    except SyntaxError as e:
+        return Finding(
+            severity="medium", area="general", file=f.path, line=e.lineno, rule="python-syntax",
+            claim=f"File doesn't parse: {e.msg}.", evidence=(e.text or "").strip()[:200], source="check",
+        )
+    return None
 
 
 def gitleaks_findings(repo: str, sha: str, required: bool) -> list[Finding]:

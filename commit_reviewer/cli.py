@@ -2,7 +2,7 @@
 
   python -m commit_reviewer review --repo PATH --rules RULES (--range BEFORE..AFTER | --commit SHA ...)
                                    [--post owner/name] [--evidence-dir DIR] [--no-agent]
-  python -m commit_reviewer gate --github owner/name     # exit 1 if any severity:high issue is open
+  python -m commit_reviewer gate --github owner/name     # exit 1 if any blocks-deploy issue is open
 """
 import argparse
 import asyncio
@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 
 from .gitdiff import commits_in_range, load_commit
-from .report import CommitReport, cap_and_sort, comment_md, evidence_record, finding_md, high_issue, sha256
+from .report import (CommitReport, blocks_deploy, cap_and_sort, comment_md, evidence_record, finding_md, high_issue,
+                     sha256)
 from .rules import load_rules
 from .triage import gitleaks_findings, triage
 
@@ -116,7 +117,7 @@ async def review_one(args, rules, sha, client, capped: bool = False) -> CommitRe
 
 
 def post(slug: str, reports: list[CommitReport], repo_url: str, mention: str) -> None:
-    from .github import BASE_LABEL, GitHub
+    from .github import BASE_LABEL, BLOCKS_LABEL, GitHub
 
     gh = GitHub(slug)
     worth_posting = [r for r in reports if r.findings or r.reviewed_by_agent or r.guardrail_block]
@@ -126,17 +127,18 @@ def post(slug: str, reports: list[CommitReport], repo_url: str, mention: str) ->
     for r in worth_posting:
         for f in r.high:
             title, body = high_issue(f, r, repo_url, mention)
-            print("opened", gh.open_issue(title, body, [BASE_LABEL, "severity:high", f"area:{f.area}"]))
+            labels = [BASE_LABEL, "severity:high", f"area:{f.area}"] + ([BLOCKS_LABEL] if blocks_deploy(f) else [])
+            print("opened", gh.open_issue(title, body, labels))
         print("commented", gh.comment(rolling, comment_md(r, repo_url)))
 
 
 def gate(args) -> int:
     from .github import GitHub
 
-    open_high = GitHub(args.github).open_high_issues()
-    for issue in open_high:
+    blocking = GitHub(args.github).open_blocking_issues()
+    for issue in blocking:
         print(f"  #{issue['number']} {issue['title']}  {issue['html_url']}")
-    return 1 if open_high else 0
+    return 1 if blocking else 0
 
 
 def main() -> None:

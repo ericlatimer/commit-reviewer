@@ -36,6 +36,15 @@ framework APIs) unless the repo itself shows it. A wrong claim costs the author 
 The diff shows only changed lines. A name it uses but doesn't define is almost always defined in an unchanged
 part of the file or imported. Never report an undefined name, missing import or missing function unless
 search_repo for its definition (e.g. "def name") came back empty; tests and linters catch the real ones anyway.
+The same goes for anything that depends on code outside the diff: a missing None/empty guard, a name used
+before it's defined, a value of the wrong type or shape. read_file the whole function (and, for module-level
+order, the top of the file) before reporting one; if you haven't read it, don't report it.
+Never report syntax errors (Python, JS/TS, JSX, quoting, docstrings). A deterministic parse check already ran on
+Python files, and builds catch the rest. Where a file's diff ends in "[... truncated", the file goes on: nothing
+about where it cuts off is a finding.
+A sync claim (file missing from or dropped from a sync script) needs proof: search_repo the sync script for the
+file's path, and check whether the file itself still exists. Removing a sync entry together with the file it
+copied is a correct cleanup, never a finding.
 
 Repo rules for the areas this commit touches:
 {guidance}
@@ -113,7 +122,7 @@ def build_prompt(commit: Commit, t: Triage, rules: Rules) -> str:
     for f in t.review_files:
         chunk = f"--- {f.path}\n{f.patch}"
         if len(chunk) > budget:
-            chunk = chunk[:max(budget, 2_000)] + "\n[... truncated; use read_file for the rest]\n"
+            chunk = chunk[:max(budget, 2_000)] + "\n[... truncated here, the file goes on; use read_file for the rest]\n"
         parts.append(chunk)
         shown += 1
         budget -= len(chunk)

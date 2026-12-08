@@ -183,3 +183,40 @@ def test_tools_confine_paths_and_share_one_budget(repo):
         call(search_repo, pattern="push")
     assert "budget used up" in call(search_repo, pattern="push")
     assert "budget used up" in call(read_file, path="app.py")
+
+
+def test_reviewer_ok_on_the_line_acks_that_check(repo, rules):
+    line = 'SQL = "DROP TABLE IF EXISTS old_t"  # reviewer-ok: drop-column (retired 2026-12-06)\n'
+    assert not run(repo, rules, commit(repo, {"db_lambda/schema_operations.py": line}, "m")).findings
+
+
+def test_reviewer_ok_on_the_line_above_acks_that_check(repo, rules):
+    src = "# reviewer-ok: iam-wildcard, drop-column (retired table)\ncursor.execute('DROP TABLE old_t')\n"
+    assert not run(repo, rules, commit(repo, {"db_lambda/schema_operations.py": src}, "m")).findings
+
+
+def test_reviewer_ok_for_another_check_does_not_ack(repo, rules):
+    line = 'SQL = "DROP TABLE old_t"  # reviewer-ok: iam-wildcard\n'
+    [f] = run(repo, rules, commit(repo, {"db_lambda/schema_operations.py": line}, "m")).findings
+    assert f.rule == "drop-column"
+
+
+def test_python_that_does_not_parse_is_a_medium_check_finding(repo, rules):
+    [f] = run(repo, rules, commit(repo, {"app.py": "def f(:\n    pass\n"}, "oops")).findings
+    assert (f.severity, f.rule, f.source, f.line) == ("medium", "python-syntax", "check", 1)
+
+
+def test_four_quote_docstring_parses(repo, rules):
+    src = 'def name():\n    """"FH Smoothie Hard Seltzer". FH says hops."""\n    return 1\n'
+    assert not run(repo, rules, commit(repo, {"app.py": src}, "docstring")).findings
+
+
+def test_only_deterministic_highs_block_deploys():
+    from commit_reviewer.report import blocks_deploy, high_issue
+    base = dict(area="x", file="a.py", line=1, rule="r", claim="c", evidence="e")
+    check, model = Finding(severity="high", source="check", **base), Finding(severity="high", source="agent", **base)
+    assert blocks_deploy(check) and blocks_deploy(Finding(severity="high", source="gitleaks", **base))
+    assert not blocks_deploy(model) and not blocks_deploy(Finding(severity="medium", source="check", **base))
+    r = CommitReport(sha="a" * 40, subject="s", findings=[], reviewed_by_agent=True, triage_reason="")
+    assert "reviewer-ok: r" in high_issue(check, r, "", "")[1]
+    assert "doesn't block deploys" in high_issue(model, r, "", "")[1]

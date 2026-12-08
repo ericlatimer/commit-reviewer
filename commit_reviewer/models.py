@@ -14,7 +14,7 @@ class AgentFinding(BaseModel):
     area: str = Field(description="One of the areas listed in the instructions.")
     file: str
     line: int | None = Field(description="Line in the new version of the file, or null.")
-    rule: str = Field(description="Short name of the rule broken, e.g. 'admin-ops mirror'.")
+    rule: str = Field(description="Short name of the rule broken, e.g. 'sql-injection', 'unchecked auth'.")
     claim: str = Field(description="One sentence: what is wrong.")
     evidence: str = Field(description="The code or rule text that shows it. Quote, don't paraphrase.")
 
