@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from agent_framework import Agent, tool
 
-from .gitdiff import Commit, file_at
+from .gitdiff import Commit, FileChange, file_at
 from .models import AgentReview, Finding
 from .rules import Rules
 from .triage import Triage
@@ -40,8 +40,8 @@ The same goes for anything that depends on code outside the diff: a missing None
 before it's defined, a value of the wrong type or shape. read_file the whole function (and, for module-level
 order, the top of the file) before reporting one; if you haven't read it, don't report it.
 Never report syntax errors (Python, JS/TS, JSX, quoting, docstrings). A deterministic parse check already ran on
-Python files, and builds catch the rest. Where a file's diff ends in "[... truncated", the file goes on: nothing
-about where it cuts off is a finding.
+Python files, and builds catch the rest. Where a file's diff ends in "[... truncated", or a tool's output ends in
+"[not the end of the file", the file goes on: nothing about where it cuts off is a finding.
 A sync claim (file missing from or dropped from a sync script) needs proof: search_repo the sync script for the
 file's path, and check whether the file itself still exists. Removing a sync entry together with the file it
 copied is a correct cleanup, never a finding.
@@ -65,6 +65,22 @@ def _safe_path(path: str) -> str | None:
     if not path or path.startswith("/") or ".." in path.split("/"):
         return None
     return path
+
+
+def _numbered(lines: list[str], start: int, end: int) -> str:
+    """Numbered lines [start, end], cut only between lines, and saying so when the file goes on. A silent cut
+    mid-line read as a file that ends mid-statement (WhatsNext #34, 2026-12-25: a false "incomplete file")."""
+    out, size, last = [], 0, start - 1
+    for i in range(start, end + 1):
+        text = f"{i}: {lines[i - 1]}"
+        if out and size + len(text) + 1 > MAX_TOOL_CHARS:
+            break
+        out.append(text[:MAX_TOOL_CHARS])
+        size += len(text) + 1
+        last = i
+    if last < len(lines):
+        out.append(f"[not the end of the file: it has {len(lines)} lines; read on from line {last + 1}]")
+    return "\n".join(out)
 
 
 def make_tools(repo: str, sha: str):
@@ -93,8 +109,8 @@ def make_tools(repo: str, sha: str):
         if content is None:
             return f"No such file at this commit: {path}"
         start = max(start_line, 1)
-        lines = content.splitlines()[start - 1:end_line]
-        return "\n".join(f"{i}: {line}" for i, line in enumerate(lines, start=start))[:MAX_TOOL_CHARS]
+        lines = content.splitlines()
+        return _numbered(lines, start, min(end_line, len(lines)))
 
     @tool
     def search_repo(pattern: str, path_glob: str = "") -> str:
@@ -111,15 +127,28 @@ def make_tools(repo: str, sha: str):
             out = subprocess.run(args, capture_output=True, text=True, timeout=20).stdout
         except subprocess.TimeoutExpired:
             return "Search timed out; use a more specific pattern or path_glob."
-        return out.replace(f"{sha}:", "")[:MAX_TOOL_CHARS] or "No matches."
+        out = out.replace(f"{sha}:", "")
+        if len(out) > MAX_TOOL_CHARS:
+            out = out[:MAX_TOOL_CHARS].rsplit("\n", 1)[0] + "\n[more matches not shown; narrow the pattern or path_glob]"
+        return out or "No matches."
 
     return [read_file, search_repo]
+
+
+def _prompt_order(files: list[FileChange], rules: Rules) -> list[FileChange]:
+    """Always-review areas first, tests last, small patches before big ones. In git's alphabetical order one big
+    frontend file used up the budget and the backend files were never shown."""
+    def key(f: FileChange):
+        area = rules.area_for(f.path)
+        return (not rules.counts_toward_threshold(f.path), not (area and area.always_review), len(f.patch))
+    return sorted(files, key=key)
 
 
 def build_prompt(commit: Commit, t: Triage, rules: Rules) -> str:
     budget = rules.max_patch_chars
     parts, shown = [], 0
-    for f in t.review_files:
+    files = _prompt_order(t.review_files, rules)
+    for f in files:
         chunk = f"--- {f.path}\n{f.patch}"
         if len(chunk) > budget:
             chunk = chunk[:max(budget, 2_000)] + "\n[... truncated here, the file goes on; use read_file for the rest]\n"
@@ -128,7 +157,7 @@ def build_prompt(commit: Commit, t: Triage, rules: Rules) -> str:
         budget -= len(chunk)
         if budget <= 0:
             break
-    rest = [f.path for f in t.review_files[shown:]]
+    rest = [f.path for f in files[shown:]]
     if rest:
         parts.append(f"[not shown, use read_file: {', '.join(rest)}]\n")
     already = "\n".join(f"- {f.rule} in {f.file}" for f in t.findings) or "- none"

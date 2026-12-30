@@ -220,3 +220,26 @@ def test_only_deterministic_highs_block_deploys():
     r = CommitReport(sha="a" * 40, subject="s", findings=[], reviewed_by_agent=True, triage_reason="")
     assert "reviewer-ok: r" in high_issue(check, r, "", "")[1]
     assert "doesn't block deploys" in high_issue(model, r, "", "")[1]
+
+
+def test_read_file_cuts_between_lines_and_says_the_file_goes_on(repo):
+    from commit_reviewer import agent as A
+    lines = [f"value_{i} = 'some text to fill the line {i}'" for i in range(300)]
+    sha = commit(repo, {"big.py": "\n".join(lines) + "\n"}, "big")
+    read_file, _ = A.make_tools(str(repo), sha)
+    *shown, note = read_file.func(path="big.py", end_line=300).splitlines()
+    assert shown == [f"{i}: {line}" for i, line in enumerate(lines[:len(shown)], start=1)]  # no half line
+    assert "300 lines" in note and note.endswith(f"line {len(shown) + 1}]")
+    tail = read_file.func(path="big.py", start_line=295, end_line=400)
+    assert tail.endswith(lines[-1]) and "not the end" not in tail
+
+
+def test_prompt_shows_always_review_first_and_tests_and_big_files_last(repo, rules):
+    from commit_reviewer.agent import build_prompt
+    rules.max_patch_chars, rules.count_exclude_paths = 3_000, ["tests/**"]
+    big = "".join(f"x{i} = {i}\n" for i in range(600))
+    sha = commit(repo, {"a_frontend.py": big, "db_lambda/schema_operations.py": "INDEX = 1\n",
+                        "src/z.py": "z = 1\n", "tests/test_a.py": "t = 1\n"}, "mixed")
+    p = build_prompt(load_commit(str(repo), sha), run(repo, rules, sha), rules)
+    assert p.index("--- db_lambda/schema_operations.py") < p.index("--- src/z.py") < p.index("--- a_frontend.py")
+    assert "[not shown, use read_file: tests/test_a.py]" in p
