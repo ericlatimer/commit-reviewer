@@ -39,6 +39,11 @@ search_repo for its definition (e.g. "def name") came back empty; tests and lint
 The same goes for anything that depends on code outside the diff: a missing None/empty guard, a name used
 before it's defined, a value of the wrong type or shape. read_file the whole function (and, for module-level
 order, the top of the file) before reporting one; if you haven't read it, don't report it.
+A high finding that depends on code outside the diff (an auth check that isn't there, a module that doesn't export
+a name, a caller or write that will now fail) must quote, in evidence, the line outside the diff that proves it,
+as path:line plus the text you got from read_file or search_repo. For something missing, read the place it would
+be (the top of the enclosing function, the whole imported module) and quote what is there instead. If you can't
+quote it, report the finding as low or leave it out, never high.
 Never report syntax errors (Python, JS/TS, JSX, quoting, docstrings). A deterministic parse check already ran on
 Python files, and builds catch the rest. Where a file's diff ends in "[... truncated", or a tool's output ends in
 "[not the end of the file", the file goes on: nothing about where it cuts off is a finding.
